@@ -1786,12 +1786,16 @@ button.linklike { border: none; background: transparent; color: #1d4ed8; font-si
       <div class="fg"><label>KEYWORD (auto-detect)</label><input type="text" id="supKw" placeholder="e.g. Australia Post"></div>
     </div>
     <div class="f2">
-      <div class="fg"><label>DEFAULT CURRENCY</label><select id="supCur"><option value="AUD">AUD</option><option value="NZD">NZD</option><option value="USD">USD</option></select></div>
+      <div class="fg"><label>DEFAULT CURRENCY</label><select id="supCur" onchange="toggleSupGst()"><option value="AUD">AUD</option><option value="NZD">NZD</option><option value="USD">USD</option></select></div>
       <div class="fg" id="invDateWrap" style="display:none">
         <label>INVOICE DATE <span class="xbadge" id="dateBadge" style="display:none">extracted</span></label>
         <input type="date" id="invDate" oninput="document.getElementById('dateBadge').style.display='none'">
       </div>
     </div>
+    <label id="supExGstRow" style="display:none;align-items:flex-start;gap:8px;margin:10px 0 2px;font-size:13px;color:#333;cursor:pointer">
+      <input type="checkbox" id="supExGst" style="width:auto;margin-top:2px">
+      <span><b>Ex GST</b> &mdash; this supplier&rsquo;s <span id="supExGstCur">NZD/USD</span> invoices are GST Free Expenses<br><span style="font-size:11px;color:#888">Leave unticked if their invoices include GST (GST on Expenses). Applies to their invoices in this list and future uploads.</span></span>
+    </label>
     <div class="msl">BANK DETAILS</div>
     <div class="f3">
       <div class="fg">
@@ -1830,6 +1834,10 @@ button.linklike { border: none; background: transparent; color: #1d4ed8; font-si
         <input type="number" id="rvAudAmt" min="0" step="0.01" placeholder="e.g. 1530.00">
       </div>
     </div>
+    <label id="rvExGstRow" style="display:none;align-items:flex-start;gap:8px;margin:10px 0 14px;font-size:13px;color:#333;cursor:pointer">
+      <input type="checkbox" id="rvExGst" style="width:auto;margin-top:2px">
+      <span><b>Ex GST</b> &mdash; this invoice is GST Free Expenses<br><span style="font-size:11px;color:#888">Leave unticked if it includes GST (GST on Expenses).</span></span>
+    </label>
     <div class="f3">
       <div class="fg"><label>INVOICE DATE</label><input type="text" id="rvDate" placeholder="dd/mm/yyyy"></div>
       <div class="fg"><label>DUE DATE</label><input type="text" id="rvDue" placeholder="dd/mm/yyyy"></div>
@@ -6312,8 +6320,8 @@ function parseInv(text){
   var cur=(rule&&rule.currency)||settings.currency||'AUD';
   return{invoiceNum:im?normInvNum(im):nextPlaceholderInvoiceNum(),isPlaceholderNum:!im,supplier:det?det.name:'Unknown',
     isNew:det&&!rule,isUnmatched:!det,date:dmVal?fmtD(dmVal):today(),dateFound:!!dmVal,due:duVal?fmtD(duVal):dueDefault(),
-    amount:amt,account:ac,accountName:a?a.name:'',tax:(cur==='NZD'||cur==='USD')?'GST Free Expenses':'GST on Expenses',
-    currency:cur,reference:rf?rf[1]:'',feeAmount:0};
+    amount:amt,account:ac,accountName:a?a.name:'',tax:(isForeignCur(cur)&&rule&&rule.exGst)?'GST Free Expenses':'GST on Expenses',
+    currency:cur,exGst:!!(rule&&rule.exGst&&isForeignCur(cur)),reference:rf?rf[1]:'',feeAmount:0};
 }
 
 function parsePart(text){
@@ -6714,8 +6722,8 @@ function renderTbl(){
       // clipped/overlapping rather than visibly dropping to its own line.
       +'<td class="inum" onclick="openReview('+idx+')" title="Click to check &amp; amend" style="font-family:monospace;font-size:11px;overflow:visible;white-space:normal;word-break:break-word'+(isDupe?';color:#f57f17':'')+'">'+inv.invoiceNum
       +(isDupe?' <span title="Duplicate invoice number" style="color:#f57f17">&#9888;</span>':'')
-      +(inv.currency==='NZD'?' <span title="NZD — tax forced to GST Free Expenses" style="font-size:9px;font-weight:700;color:#1565c0;background:#e3f0fd;padding:1px 5px;border-radius:8px;vertical-align:middle">NZD</span>':'')
-      +(inv.currency==='USD'?' <span title="USD — tax forced to GST Free Expenses" style="font-size:9px;font-weight:700;color:#1565c0;background:#e3f0fd;padding:1px 5px;border-radius:8px;vertical-align:middle">USD</span>':'')
+      +(inv.currency==='NZD'?' <span title="NZD — '+billMainTax(inv)+'" style="font-size:9px;font-weight:700;color:#1565c0;background:#e3f0fd;padding:1px 5px;border-radius:8px;vertical-align:middle">NZD'+(inv.exGst?' ex GST':'')+'</span>':'')
+      +(inv.currency==='USD'?' <span title="USD — '+billMainTax(inv)+'" style="font-size:9px;font-weight:700;color:#1565c0;background:#e3f0fd;padding:1px 5px;border-radius:8px;vertical-align:middle">USD'+(inv.exGst?' ex GST':'')+'</span>':'')
       +'</td>'
       +'<td>'+sc+'</td>'
       +'<td style="font-size:12px">'+inv.date+'</td>'
@@ -6759,10 +6767,24 @@ var rvIdx=null;
 // source PDF), while this is the figure he's worked out himself and the
 // one actually pushed to Xero. Not needed for NZD: those get pushed at
 // face value with no manual conversion step.
+// NZD/USD bills are GST on Expenses unless 'Ex GST' is ticked (per invoice
+// in Check invoice, defaulted from the supplier's saved exGst), then GST
+// Free Expenses. AUD bills keep whatever the caller passes (account default).
+function isForeignCur(cur){return cur==='NZD'||cur==='USD';}
+function billMainTax(inv,audTax){
+  if(isForeignCur(inv.currency)) return inv.exGst?'GST Free Expenses':'GST on Expenses';
+  return audTax;
+}
+function toggleSupGst(){
+  var cur=document.getElementById('supCur').value;
+  document.getElementById('supExGstRow').style.display=isForeignCur(cur)?'flex':'none';
+  document.getElementById('supExGstCur').textContent=cur;
+}
 function toggleRvAudAmt(){
   var isUsd=document.getElementById('rvCur').value==='USD';
   document.getElementById('rvAudAmtRow').style.display=isUsd?'flex':'none';
   document.getElementById('rvAmtLbl').textContent=isUsd?'AMOUNT (USD, as printed)':'AMOUNT';
+  document.getElementById('rvExGstRow').style.display=isForeignCur(document.getElementById('rvCur').value)?'flex':'none';
 }
 function openReview(idx){
   var r=invoices[idx]; if(!r||!r.invoice) return;
@@ -6772,6 +6794,7 @@ function openReview(idx){
   document.getElementById('rvCur').value=inv.currency||'AUD';
   document.getElementById('rvAmt').value=inv.amount||'';
   document.getElementById('rvAudAmt').value=inv.audAmount||'';
+  document.getElementById('rvExGst').checked=!!inv.exGst;
   toggleRvAudAmt();
   document.getElementById('rvDate').value=inv.date||'';
   document.getElementById('rvDue').value=inv.due||'';
@@ -6802,10 +6825,10 @@ function saveReview(){
   inv.reference=document.getElementById('rvRef').value.trim();
   var code=document.getElementById('rvAcct').value;
   if(code){var a=ACCOUNTS.find(function(x){return x.code===code;});if(a){inv.account=code;inv.accountName=a.name;inv.tax=a.tax||inv.tax;}}
-  // NZD/USD both win regardless of the account's own default tax rate —
-  // set last, after the account-derived tax above, so it's never silently
-  // overridden. Neither currency carries AU GST on the supplier's invoice.
-  if(inv.currency==='NZD'||inv.currency==='USD') inv.tax='GST Free Expenses';
+  // NZD/USD win over the account's own default tax rate — set last, after
+  // the account-derived tax above: GST on Expenses unless 'Ex GST' ticked.
+  inv.exGst=isForeignCur(inv.currency)&&document.getElementById('rvExGst').checked;
+  if(isForeignCur(inv.currency)) inv.tax=billMainTax(inv);
   r.confirmed=true;
   closeReview(); renderTbl();
 }
@@ -6853,9 +6876,9 @@ function buildCSV(matched){
   var rows=[h];
   matched.forEach(function(r){
     var inv=r.invoice; var c=contacts[inv.supplier]||{};
-    // NZD/USD both win over the account's own default tax — matches the
-    // same rule applied at push time in xeroPushOne.
-    var mainTax=(inv.currency==='NZD'||inv.currency==='USD')?'GST Free Expenses':'GST on Expenses';
+    // NZD/USD: GST on unless 'Ex GST' ticked (billMainTax) — same rule as push
+    // time in xeroPushOne.
+    var mainTax=billMainTax(inv,'GST on Expenses');
     // USD rows use pushAmount() (Brendan's manual AUD conversion), so the
     // Currency column has to say AUD for them too — tagging an already-
     // converted AUD figure as "USD" would have Xero's CSV import try to
@@ -7036,9 +7059,9 @@ async function xeroPushOne(idx){
     if(inv.currency==='USD'&&!(inv.audAmount>0)) throw new Error('No AUD converted amount set for this USD invoice — add one in Review before pushing.');
 
     var acctInfo=ACCOUNTS.find(function(a){return a.code===inv.account;});
-    // NZD/USD both win over whatever tax the assigned account defaults to —
-    // this org doesn't charge/pay AU GST on either supplier invoice type.
-    var taxLabel=(inv.currency==='NZD'||inv.currency==='USD')?'GST Free Expenses':(acctInfo?acctInfo.tax:inv.tax);
+    // NZD/USD win over whatever tax the assigned account defaults to: GST
+    // on Expenses unless 'Ex GST' is ticked for this invoice (billMainTax).
+    var taxLabel=billMainTax(inv,acctInfo?acctInfo.tax:inv.tax);
     if(!TAX_TYPE_MAP_CLIENT[taxLabel]) throw new Error('Unrecognised tax label "'+taxLabel+'" for account '+inv.account+' — pick a different account in Review before pushing.');
     var lineItems=[{description:'Invoice '+inv.invoiceNum, amount:pushAmount(inv), accountCode:inv.account, taxType:taxLabel}];
     // Matches buildCSV()'s existing convention for the bank-fee row — same
@@ -7199,6 +7222,7 @@ function openModal(type,rowIdx){
   ['amtBadge','numBadge','dateBadge','emBadge','bsbBadge','accBadge'].forEach(function(id){document.getElementById(id).style.display='none';});
   ['invAmt','invNum','invDate','supEmail','supKw','supBSB','supAcc','supAccNm'].forEach(function(id){document.getElementById(id).value='';});
   document.getElementById('supCur').value='AUD';
+  document.getElementById('supExGst').checked=false;
   var row=invoices[rowIdx]; var inv=row&&row.invoice?row.invoice:{};
   var ec=row&&row.ec?row.ec:{};
   if(type==='unmatched'){
@@ -7232,6 +7256,7 @@ function openModal(type,rowIdx){
     document.getElementById('supAcc').value=c.accNo||'';
     document.getElementById('supAccNm').value=c.accName||'';
     document.getElementById('supCur').value=c.currency||'AUD';
+    document.getElementById('supExGst').checked=!!c.exGst;
     var ca=ACCOUNTS.find(function(a){return a.code===c.account;});
     if(ca){selCode=c.account;filterAccounts();document.getElementById('selAcct').textContent='Selected: '+ca.code+' \xb7 '+ca.name;document.getElementById('selAcct').style.display='block';}
     document.getElementById('mConfirm').textContent='Update & save';
@@ -7253,6 +7278,7 @@ function openModal(type,rowIdx){
   if(ec.bsb){document.getElementById('supBSB').value=ec.bsb;document.getElementById('bsbBadge').style.display='inline';}
   if(ec.accNo){document.getElementById('supAcc').value=ec.accNo;document.getElementById('accBadge').style.display='inline';}
   if(ec.accNm) document.getElementById('supAccNm').value=ec.accNm;
+  toggleSupGst();
   filterAccounts();
   document.getElementById('modalBg').classList.add('on');
 }
@@ -7345,6 +7371,8 @@ function selectExistingSupplier(name){
   if(c.accName) document.getElementById('supAccNm').value=c.accName;
   if(c.keyword) document.getElementById('supKw').value=c.keyword;
   document.getElementById('supCur').value=c.currency||'AUD';
+  document.getElementById('supExGst').checked=!!c.exGst;
+  toggleSupGst();
   // Pre-select their account in the P&L list
   if(c.account){selCode=c.account;filterAccounts();var a=ACCOUNTS.find(function(x){return x.code===c.account;});if(a){document.getElementById('selAcct').textContent='Selected: '+a.code+' · '+a.name;document.getElementById('selAcct').style.display='block';}}
 }
@@ -7395,7 +7423,8 @@ function confirmAccount(){
   else if(type==='new'){supName=invoices[rowIdx].invoice.supplier;}
   else{supName=editCtx.contactName;}
   var supCur=document.getElementById('supCur').value;
-  contacts[supName]={account:selCode,tax:'GST on Expenses',currency:supCur,
+  var supExGst=isForeignCur(supCur)&&document.getElementById('supExGst').checked;
+  contacts[supName]={account:selCode,tax:(isForeignCur(supCur)&&supExGst)?'GST Free Expenses':'GST on Expenses',currency:supCur,exGst:supExGst,
     keyword:document.getElementById('supKw').value||supName,
     email:document.getElementById('supEmail').value.trim(),
     bsb:document.getElementById('supBSB').value.trim(),
@@ -7417,7 +7446,8 @@ function confirmAccount(){
       r.invoice.accountName=a.name; r.invoice.currency=supCur;
       // Supplier's saved currency wins over the account's own default tax —
       // same rule as the per-invoice NZD/USD toggle in Review (saveReview above).
-      r.invoice.tax=(supCur==='NZD'||supCur==='USD')?'GST Free Expenses':'GST on Expenses';
+      r.invoice.exGst=supExGst;
+      r.invoice.tax=(isForeignCur(supCur)&&supExGst)?'GST Free Expenses':'GST on Expenses';
       r.invoice.isNew=false; r.invoice.isUnmatched=false; r.status='ok';
       // Amount & invoice number are per-invoice — only apply to the row the modal was opened from
       if(r===invoices[rowIdx]){
