@@ -1787,6 +1787,10 @@ button.linklike { border: none; background: transparent; color: #1d4ed8; font-si
     </div>
     <div class="f2">
       <div class="fg"><label>DEFAULT CURRENCY</label><select id="supCur"><option value="AUD">AUD</option><option value="NZD">NZD</option><option value="USD">USD</option></select></div>
+      <div class="fg" id="invDateWrap" style="display:none">
+        <label>INVOICE DATE <span class="xbadge" id="dateBadge" style="display:none">extracted</span></label>
+        <input type="date" id="invDate" oninput="document.getElementById('dateBadge').style.display='none'">
+      </div>
     </div>
     <div class="msl">BANK DETAILS</div>
     <div class="f3">
@@ -6307,7 +6311,7 @@ function parseInv(text){
   // hand on each new upload.
   var cur=(rule&&rule.currency)||settings.currency||'AUD';
   return{invoiceNum:im?normInvNum(im):nextPlaceholderInvoiceNum(),isPlaceholderNum:!im,supplier:det?det.name:'Unknown',
-    isNew:det&&!rule,isUnmatched:!det,date:dmVal?fmtD(dmVal):today(),due:duVal?fmtD(duVal):dueDefault(),
+    isNew:det&&!rule,isUnmatched:!det,date:dmVal?fmtD(dmVal):today(),dateFound:!!dmVal,due:duVal?fmtD(duVal):dueDefault(),
     amount:amt,account:ac,accountName:a?a.name:'',tax:(cur==='NZD'||cur==='USD')?'GST Free Expenses':'GST on Expenses',
     currency:cur,reference:rf?rf[1]:'',feeAmount:0};
 }
@@ -6325,7 +6329,7 @@ function parsePart(text){
   var rf=text.match(/(?:Reference)[:\s]+(\d{5,12})/i);
   return{invoiceNum:im?normInvNum(im):nextPlaceholderInvoiceNum(),isPlaceholderNum:!im,
     supplier:'Unknown',isNew:false,isUnmatched:true,
-    date:dmVal?fmtD(dmVal):today(),due:duVal?fmtD(duVal):dueDefault(),
+    date:dmVal?fmtD(dmVal):today(),dateFound:!!dmVal,due:duVal?fmtD(duVal):dueDefault(),
     amount:parseAmt(text),account:null,accountName:'',tax:'GST on Expenses',
     currency:settings.currency||'AUD',reference:rf?rf[1]:'',feeAmount:0};
 }
@@ -6431,7 +6435,7 @@ function overlayAiFields(ai,row){
   if(ai.bank_account_name&&row.ec) row.ec.accNm=ai.bank_account_name;
   if(row.invoice){
     if(ai.invoice_number) row.invoice.invoiceNum=normInvNum(ai.invoice_number);
-    var dmy=isoToDMY(ai.invoice_date); if(dmy) row.invoice.date=dmy;
+    var dmy=isoToDMY(ai.invoice_date); if(dmy){row.invoice.date=dmy;row.invoice.dateFound=true;}
     var duy=isoToDMY(ai.due_date); if(duy) row.invoice.due=duy;
     if(typeof ai.total_amount_inc_gst==='number'&&ai.total_amount_inc_gst>0) row.invoice.amount=ai.total_amount_inc_gst;
     if(ai.reference_or_po) row.invoice.reference=ai.reference_or_po;
@@ -6500,6 +6504,7 @@ async function extImage(arr,row,mimeType){
     isPlaceholderNum:!(ai&&ai.invoice_number),
     supplier:'Unknown', isNew:false, isUnmatched:true,
     date:(ai&&isoToDMY(ai.invoice_date))||today(),
+    dateFound:!!(ai&&isoToDMY(ai.invoice_date)),
     due:(ai&&isoToDMY(ai.due_date))||dueDefault(),
     amount:(ai&&typeof ai.total_amount_inc_gst==='number')?ai.total_amount_inc_gst:0,
     account:null, accountName:'', tax:'GST on Expenses',
@@ -7184,11 +7189,15 @@ async function downloadStampedInvoicePdf(row){
 
 // ── Modal ─────────────────────────────────────────────────────────────
 function openModal(type,rowIdx){
-  editCtx={type:type,rowIdx:rowIdx}; selCode=null;
+  // Keep contactName when opened from the Contacts tab (openEditModal sets it
+  // just before calling this) — dropping it showed "Edit: null" and saved the
+  // supplier under the name "null".
+  var keepName=(type==='edit'&&editCtx&&editCtx.contactName&&rowIdx==null)?editCtx.contactName:null;
+  editCtx={type:type,rowIdx:rowIdx,contactName:keepName}; selCode=null;
   document.getElementById('acctSearch').value='';
   document.getElementById('selAcct').style.display='none';
-  ['amtBadge','numBadge','emBadge','bsbBadge','accBadge'].forEach(function(id){document.getElementById(id).style.display='none';});
-  ['invAmt','invNum','supEmail','supKw','supBSB','supAcc','supAccNm'].forEach(function(id){document.getElementById(id).value='';});
+  ['amtBadge','numBadge','dateBadge','emBadge','bsbBadge','accBadge'].forEach(function(id){document.getElementById(id).style.display='none';});
+  ['invAmt','invNum','invDate','supEmail','supKw','supBSB','supAcc','supAccNm'].forEach(function(id){document.getElementById(id).value='';});
   document.getElementById('supCur').value='AUD';
   var row=invoices[rowIdx]; var inv=row&&row.invoice?row.invoice:{};
   var ec=row&&row.ec?row.ec:{};
@@ -7231,6 +7240,15 @@ function openModal(type,rowIdx){
   if(inv.amount>0){document.getElementById('invAmt').value=inv.amount;document.getElementById('amtBadge').style.display='inline';}
   document.getElementById('invNum').value=inv.invoiceNum||'INV-001';
   if(inv.invoiceNum) document.getElementById('numBadge').style.display='inline';
+  // Invoice date: per-invoice, so only shown when opened from an invoice row
+  // (not from the Contacts tab). Pre-filled from the upload; the badge says
+  // whether it was actually read off the invoice or is just today's date.
+  var hasRow=!!(row&&row.invoice);
+  document.getElementById('invDateWrap').style.display=hasRow?'':'none';
+  if(hasRow){
+    document.getElementById('invDate').value=dmyToIso(inv.date)||'';
+    if(inv.dateFound) document.getElementById('dateBadge').style.display='inline';
+  }
   if(ec.email){document.getElementById('supEmail').value=ec.email;document.getElementById('emBadge').style.display='inline';}
   if(ec.bsb){document.getElementById('supBSB').value=ec.bsb;document.getElementById('bsbBadge').style.display='inline';}
   if(ec.accNo){document.getElementById('supAcc').value=ec.accNo;document.getElementById('accBadge').style.display='inline';}
@@ -7386,6 +7404,7 @@ function confirmAccount(){
   saveC();
   var cAmt=parseFloat(document.getElementById('invAmt').value)||0;
   var cNum=document.getElementById('invNum').value.trim();
+  var cDate=isoToDMY(document.getElementById('invDate').value);
   invoices.forEach(function(r){
     if(!r.invoice) return;
     var match;
@@ -7404,6 +7423,7 @@ function confirmAccount(){
       if(r===invoices[rowIdx]){
         if(cAmt>0) r.invoice.amount=cAmt;
         if(cNum) r.invoice.invoiceNum=cNum;
+        if(cDate) r.invoice.date=cDate;
       }
     }
   });
